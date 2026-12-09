@@ -17,6 +17,9 @@ system:
 
     timeout_seconds: 15
 
+    # Model failures may run this long before sensors go unavailable.
+    failure_grace_seconds: 120
+
     prompt_wrapper: |
       Evaluate only the visible contents of the supplied camera frame.
       Answer the requested binary condition based only on visible evidence.

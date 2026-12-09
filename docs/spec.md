@@ -658,7 +658,7 @@ provider failure
 capacity failure
 ```
 
-On model failure:
+On model failure, the sensor keeps its last state and stays available until failures have run unbroken for `system.model.failure_grace_seconds` (default 120). A successful or malformed answer ends the run. The first failure at or past that limit does this:
 
 ```text
 sensor availability → offline
@@ -666,7 +666,7 @@ sensor availability → offline
 
 The service keeps the previous binary state internally, but Home Assistant sees the entity as unavailable.
 
-The sensor becomes available again after the next successful Djev evaluation.
+The sensor becomes available again after the next successful Djev evaluation. A grace of 0 restores the original rule: the first failure takes the sensor offline. The grace exists because LunaRoute fails single requests often (on 2026-12-09, about 40% of them); without it, every sensor flapped to unavailable many times an hour.
 
 ---
 

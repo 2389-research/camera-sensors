@@ -44,6 +44,9 @@ def make_config() -> AppConfig:
                     "api_key_env": "LUNAROUTE_API_KEY",
                     # Without a wrapper, each sensor's instructions are its prompt.
                     "prompt_wrapper": "",
+                    # These scenarios run in real time, so a failure must take
+                    # its sensor offline at once (no grace period).
+                    "failure_grace_seconds": 0,
                 },
             },
             "cameras": {"driveway": {"rtsp": "rtsp://driveway.test/stream", "fps": 1}},

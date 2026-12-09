@@ -191,6 +191,10 @@ class ModelConfig(BaseModel):
     model: Literal["djev"]
     api_key: SecretStr
     timeout_seconds: float = Field(default=15, gt=0, allow_inf_nan=False)
+    # How long model failures may run unbroken before sensors go unavailable.
+    # A success restarts it. LunaRoute fails single requests often, and each
+    # failure used to flip every sensor to unavailable (spec section 19).
+    failure_grace_seconds: float = Field(default=120, ge=0, allow_inf_nan=False)
     prompt_wrapper: str = DEFAULT_PROMPT_WRAPPER
 
     @model_validator(mode="before")

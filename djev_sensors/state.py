@@ -35,6 +35,7 @@ class SensorRuntime:
     state: bool | None = None
     camera_available: bool = False
     model_available: bool = True
+    model_failing_since: float | None = None  # monotonic start of a failure run
     inference_in_flight: bool = False
     cooldown_started_at: float | None = None  # monotonic seconds
     rechecks_remaining: int = 0  # looks at the newest frame still owed

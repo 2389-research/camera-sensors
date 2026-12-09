@@ -78,6 +78,7 @@ class SensorScheduler:
         self._utc_now = utc_now
         self._model_name = config.system.model.model
         self._prompt_wrapper = config.system.model.prompt_wrapper
+        self._failure_grace_seconds = config.system.model.failure_grace_seconds
         self._slots = asyncio.Semaphore(config.system.inference.max_concurrent_requests)
         # Each camera's sensors, in config order.
         self._camera_sensors: dict[str, list[SensorRuntime]] = {
@@ -187,7 +188,7 @@ class SensorScheduler:
             elif isinstance(outcome, InvalidModelResponse):
                 self._apply_invalid_response(sensor, look)
             else:
-                self._set_availability(sensor, model_available=False)
+                self._apply_model_failure(sensor)
         finally:
             sensor.inference_in_flight = False
 
@@ -261,9 +262,19 @@ class SensorScheduler:
             return sensor.config.prompt
         return f"{self._prompt_wrapper}\n\n{sensor.config.prompt}"
 
+    def _apply_model_failure(self, sensor: SensorRuntime) -> None:
+        """Keep the last state through a short failure run; go offline once the
+        run has lasted `failure_grace_seconds` (spec section 19)."""
+        now = self._clock()
+        if sensor.model_failing_since is None:
+            sensor.model_failing_since = now
+        if now - sensor.model_failing_since >= self._failure_grace_seconds:
+            self._set_availability(sensor, model_available=False)
+
     def _apply_judgment(
         self, sensor: SensorRuntime, judgment: BinaryJudgment, look: _Look
     ) -> None:
+        sensor.model_failing_since = None
         self._set_availability(sensor, model_available=True)
         self._publisher.publish_attributes(
             sensor.sensor_id,
@@ -284,6 +295,7 @@ class SensorScheduler:
             self._publish_state(sensor, state)
 
     def _apply_invalid_response(self, sensor: SensorRuntime, look: _Look) -> None:
+        sensor.model_failing_since = None
         self._set_availability(sensor, model_available=True)
         # Spec sections 18 and 31: a malformed answer means OFF, published even
         # when the sensor is already OFF.

@@ -125,6 +125,7 @@ def make_config(
     sensors: Mapping[str, Mapping[str, object]],
     max_concurrent_requests: int,
     prompt_wrapper: str,
+    failure_grace_seconds: float = 0,
 ) -> AppConfig:
     cameras = {str(fields["camera"]) for fields in sensors.values()}
     return AppConfig.model_validate(
@@ -136,6 +137,7 @@ def make_config(
                     "model": "djev",
                     "api_key_env": "LUNAROUTE_API_KEY",
                     "prompt_wrapper": prompt_wrapper,
+                    "failure_grace_seconds": failure_grace_seconds,
                 },
                 "inference": {"max_concurrent_requests": max_concurrent_requests},
             },
@@ -165,6 +167,7 @@ def make_harness(
     *,
     max_concurrent_requests: int = 4,
     prompt_wrapper: str = "",
+    failure_grace_seconds: float = 0,
 ) -> Harness:
     """A scheduler wired to fakes.
 
@@ -175,7 +178,9 @@ def make_harness(
     publisher = RecordingPublisher()
     clock = FakeClock()
     scheduler = SensorScheduler(
-        make_config(sensors, max_concurrent_requests, prompt_wrapper),
+        make_config(
+            sensors, max_concurrent_requests, prompt_wrapper, failure_grace_seconds
+        ),
         model,
         publisher,
         clock=clock,
@@ -1067,3 +1072,72 @@ def test_each_recheck_is_logged_with_the_rechecks_left(
             "remaining": 0,
         },
     ]
+
+
+async def look_at(h: Harness, at: float) -> None:
+    """One evaluation of the yard camera at monotonic time `at`."""
+    h.clock.now = at
+    h.scheduler.on_change("yard", new_frame(), 5.0)
+    await h.scheduler.drain()
+
+
+def test_failures_inside_the_grace_period_keep_the_sensor_available() -> None:
+    async def scenario() -> None:
+        h = make_harness(
+            {"gate": sensor(GATE, cooldown_seconds=0)},
+            {GATE: [judgment(0.91), ModelError("HTTP 502"), ModelError("HTTP 502")]},
+            failure_grace_seconds=120,
+        )
+        h.scheduler.camera_status("yard", True)
+        h.publisher.calls.clear()
+
+        for at in (0.0, 10.0, 129.0):
+            await look_at(h, at)
+
+        assert h.publisher.values("availability", "gate") == []
+        assert h.publisher.values("state", "gate") == [True]
+
+    run(scenario())
+
+
+def test_failures_lasting_the_grace_period_mark_the_sensor_offline() -> None:
+    async def scenario() -> None:
+        h = make_harness(
+            {"gate": sensor(GATE, cooldown_seconds=0)},
+            {GATE: [ModelError("HTTP 502"), ModelError("HTTP 502"), judgment(0.9)]},
+            failure_grace_seconds=120,
+        )
+        h.scheduler.camera_status("yard", True)
+        h.publisher.calls.clear()
+
+        for at in (0.0, 120.0, 130.0):
+            await look_at(h, at)
+
+        assert h.publisher.values("availability", "gate") == [False, True]
+
+    run(scenario())
+
+
+def test_a_success_restarts_the_grace_period() -> None:
+    async def scenario() -> None:
+        h = make_harness(
+            {"gate": sensor(GATE, cooldown_seconds=0)},
+            {
+                GATE: [
+                    ModelError("HTTP 502"),
+                    judgment(0.9),
+                    ModelError("HTTP 502"),
+                    ModelError("HTTP 502"),
+                ]
+            },
+            failure_grace_seconds=120,
+        )
+        h.scheduler.camera_status("yard", True)
+        h.publisher.calls.clear()
+
+        for at in (0.0, 100.0, 150.0, 260.0):
+            await look_at(h, at)
+
+        assert h.publisher.values("availability", "gate") == []
+
+    run(scenario())
